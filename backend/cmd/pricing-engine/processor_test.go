@@ -190,3 +190,91 @@ func TestProcessIncomingEventRejectsInvalidPayload(t *testing.T) {
 		t.Fatalf("expected invalid event to be rejected")
 	}
 }
+
+func TestProcessIncomingEventUsesResolvedPrice(t *testing.T) {
+	rawEvent, err := json.Marshal(ProductEvent{
+		EventType: "view",
+		ProductID: "PA",
+		Price:     100,
+	})
+	if err != nil {
+		t.Fatalf("failed to marshal test event: %v", err)
+	}
+
+	var persistedPrice float64
+
+	deps := processorDependencies{
+		incrementDemand: func(productID string, delta int64) (int64, error) {
+			return 4, nil
+		},
+		resolvePrice: func(event ProductEvent, demand int64, goPrice float64) (priceDecision, error) {
+			if math.Abs(goPrice-110) > 0.00001 {
+				t.Fatalf("unexpected go formula price passed to resolver: %.4f", goPrice)
+			}
+			return priceDecision{Price: 222.22}, nil
+		},
+		persistPrice: func(productID string, price float64) error {
+			persistedPrice = price
+			return nil
+		},
+		persistHistory: func(productID string, price float64) error { return nil },
+		publishUpdate:  func(update PriceUpdate) error { return nil },
+		nowUnix:        func() int64 { return 1700000000 },
+		sleep:          func(duration time.Duration) {},
+	}
+
+	if err := processIncomingEvent(rawEvent, deps); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if math.Abs(persistedPrice-222.22) > 0.00001 {
+		t.Fatalf("unexpected persisted price: %.5f", persistedPrice)
+	}
+}
+
+func TestProcessIncomingEventSkipsWhenDecisionRequestsSkip(t *testing.T) {
+	rawEvent, err := json.Marshal(ProductEvent{
+		EventType: "cart",
+		ProductID: "PA",
+		Price:     90,
+	})
+	if err != nil {
+		t.Fatalf("failed to marshal test event: %v", err)
+	}
+
+	persistCalled := false
+	historyCalled := false
+	publishCalled := false
+
+	deps := processorDependencies{
+		incrementDemand: func(productID string, delta int64) (int64, error) { return 7, nil },
+		resolvePrice: func(event ProductEvent, demand int64, goPrice float64) (priceDecision, error) {
+			return priceDecision{Skip: true}, nil
+		},
+		persistPrice: func(productID string, price float64) error {
+			persistCalled = true
+			return nil
+		},
+		persistHistory: func(productID string, price float64) error {
+			historyCalled = true
+			return nil
+		},
+		publishUpdate: func(update PriceUpdate) error {
+			publishCalled = true
+			return nil
+		},
+		nowUnix: func() int64 { return 1700000000 },
+		sleep:   func(duration time.Duration) {},
+	}
+
+	if err := processIncomingEvent(rawEvent, deps); err != nil {
+		t.Fatalf("unexpected error for skipped event: %v", err)
+	}
+	if persistCalled || historyCalled || publishCalled {
+		t.Fatalf(
+			"expected skip path to avoid persistence/publish, got persist=%t history=%t publish=%t",
+			persistCalled,
+			historyCalled,
+			publishCalled,
+		)
+	}
+}

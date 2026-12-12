@@ -1,6 +1,6 @@
 # Real-Time Dynamic Pricing Engine for E-Commerce
 
-Event-driven dynamic pricing platform with Go, Kafka, Redis, Oracle, and a Next.js dashboard.  
+Event-driven dynamic pricing platform with Go, Kafka, Redis, Oracle, a C++ gRPC inference sidecar, and a Next.js dashboard.  
 The system consumes product interaction events, computes demand-weighted prices in near real time, stores live state in Redis, persists history in Oracle, and streams updates to the UI over WebSockets.
 
 ## Demo
@@ -29,6 +29,8 @@ The system consumes product interaction events, computes demand-weighted prices 
   - `event-producer` (simulated events)
   - `pricing-engine` (consume, compute, persist, publish)
   - `api-server` (REST + WebSocket stream + override/history APIs)
+- C++ service:
+  - `cpp-inference` (gRPC prediction sidecar, mock-parity scorer)
 - Next.js frontend dashboard:
   - Live price updates via WebSocket (`/ws/prices`)
   - Manual price override set/remove
@@ -40,7 +42,10 @@ The system consumes product interaction events, computes demand-weighted prices 
 1. `event-producer` publishes events to Kafka topic `product-events`.
 2. `pricing-engine` consumes events and:
    - updates demand in Redis
-   - computes new dynamic price
+   - resolves new price through inference mode:
+     - `disabled`: Go formula only
+     - `shadow`: Go formula + C++ comparison logging
+     - `active`: C++ prediction used
    - writes latest price in Redis
    - inserts Oracle `price_history`
    - publishes `price-updates` event
@@ -49,6 +54,12 @@ The system consumes product interaction events, computes demand-weighted prices 
    - serves protected override/history APIs
    - consumes `price-updates` and broadcasts WebSocket events on `/ws/prices`
 4. Frontend subscribes to WebSocket updates and refreshes only changed products/history.
+
+## Why C++ Here
+
+- The pricing path is latency-sensitive and model-serving oriented.
+- C++ sidecar keeps the inference boundary explicit for a future ONNX Runtime model rollout.
+- Go remains the orchestration layer (Kafka/Redis/Oracle/API), while C++ focuses on prediction execution.
 
 ## Dynamic Price Calculation
 
@@ -69,6 +80,7 @@ Where:
 - `current_demand` is the weighted demand after applying the incoming event.
 - `event_price` comes from the incoming event payload.
 - In the current demo producer, `event_price` is a stable catalog base price per product (`PA` to `PJ`), so dynamic movement is driven mainly by demand growth.
+- In Phase 9, C++ mock inference uses the same formula to validate sidecar integration before swapping to a real model.
 
 ## Repository Layout
 
@@ -81,6 +93,9 @@ backend/
   internal/
     config/
     db/
+    inference/
+cpp-inference/
+proto/
 frontend/
 oracle-db-scripts/
 tools/
@@ -93,6 +108,7 @@ docker-compose.yml
 - Node.js 20+ and npm
 - Docker Desktop
 - Oracle Instant Client (for `godror` on macOS)
+- C++ toolchain for inference sidecar (CMake, protobuf, gRPC C++ libraries)
 
 ## Quick Start
 
@@ -120,6 +136,14 @@ go run ./tools/create_topics.go
 go run ./backend/cmd/pricing-engine
 go run ./backend/cmd/api-server
 go run ./backend/cmd/event-producer
+```
+
+Optional (for inference sidecar in `shadow`/`active` mode): run C++ service.
+
+```bash
+./tools/generate_pricing_proto.sh
+./tools/build_cpp_inference.sh
+./cpp-inference/build/cpp-inference
 ```
 
 5. Start frontend:
@@ -150,6 +174,11 @@ Detailed setup and troubleshooting are in [SETUP.md](SETUP.md).
 | `ORACLE_DSN` | `pricing/pricingpass@localhost:1521/FREEPDB1` | Oracle DSN |
 | `ORACLE_LIB_DIR` | empty | Optional Oracle Instant Client path |
 | `ORACLE_TIMEZONE` | `UTC` | Recommended to avoid timezone warnings |
+| `INFERENCE_MODE` | `disabled` | `disabled`, `shadow`, or `active` |
+| `INFERENCE_GRPC_ADDR` | `localhost:50051` | C++ gRPC endpoint |
+| `INFERENCE_TIMEOUT_MS` | `20` | Per-request inference timeout |
+| `INFERENCE_FAILURE_POLICY` | `hold_last` | `hold_last`, `formula_fallback`, `skip` (active mode) |
+| `INFERENCE_FEATURE_SCHEMA_VERSION` | `v1` | Feature schema marker sent to inference service |
 
 ### Frontend (`frontend/.env.local`)
 
@@ -224,6 +253,7 @@ ADMIN_API_KEY=local-admin-key go test -tags=integration ./backend/integration -r
 - Local/demo-oriented deployment only (no Kubernetes/Terraform in current implementation)
 - WebSocket fanout is currently single-instance local MVP behavior
 - Event producer is synthetic and uses static demo catalog products (`PA` to `PJ`)
+- C++ inference currently uses mock parity formula (real ONNX model not integrated yet)
 
 ## Roadmap (Next Phases)
 
