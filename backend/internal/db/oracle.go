@@ -64,7 +64,7 @@ func InsertPriceHistoryWithSource(productID string, price float64, source string
 		source = "dynamic"
 	}
 
-	stmt := `INSERT INTO price_history (product_id, price, price_source) VALUES (:1, :2, :3)`
+	stmt := `INSERT INTO price_history (product_id, price, price_source, event_time) VALUES (:1, :2, :3, SYS_EXTRACT_UTC(SYSTIMESTAMP))`
 	_, err := Oracle.Exec(stmt, productID, price, source)
 	if err != nil {
 		return fmt.Errorf("oracle insert failed for %s: %w", productID, err)
@@ -165,10 +165,10 @@ WHEN MATCHED THEN
   UPDATE SET
     po.override_price = incoming.override_price,
     po.reason = incoming.reason,
-    po.set_time = CURRENT_TIMESTAMP
+    po.set_time = SYS_EXTRACT_UTC(SYSTIMESTAMP)
 WHEN NOT MATCHED THEN
   INSERT (product_id, override_price, reason, set_time)
-  VALUES (incoming.product_id, incoming.override_price, incoming.reason, CURRENT_TIMESTAMP)
+  VALUES (incoming.product_id, incoming.override_price, incoming.reason, SYS_EXTRACT_UTC(SYSTIMESTAMP))
 `
 
 	if _, err := Oracle.Exec(stmt, productID, overridePrice, reason); err != nil {

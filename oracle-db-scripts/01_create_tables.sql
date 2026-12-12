@@ -3,7 +3,7 @@ CREATE TABLE price_history (
   product_id VARCHAR2(50),
   price NUMBER,
   price_source VARCHAR2(20) DEFAULT 'dynamic' NOT NULL,
-  event_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  event_time TIMESTAMP DEFAULT SYS_EXTRACT_UTC(SYSTIMESTAMP)
 );
 
 CREATE TABLE price_overrides (
@@ -11,5 +11,5 @@ CREATE TABLE price_overrides (
   product_id VARCHAR2(50) UNIQUE,
   override_price NUMBER,
   reason VARCHAR2(100),
-  set_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  set_time TIMESTAMP DEFAULT SYS_EXTRACT_UTC(SYSTIMESTAMP)
 );
