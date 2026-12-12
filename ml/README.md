@@ -41,6 +41,25 @@ For each event, the sidecar scores 46 candidate prices from 0.85× to 1.30× the
 
 Prices in this dataset were not randomized. Big discounts coincided with high-traffic periods such as Black Friday, so the model partly confuses "a sale was on" with "the price was lower". As a result, the revenue-maximizing price usually lands 10–15% below base. Proper price elasticity would need randomized price tests (A/B or bandit), or causal methods that control for promotions. Treat this as a demand-aware pricing demo, not a production elasticity estimate.
 
+## Tested but not shipped: richer features
+
+`ml/experiments/feature_experiment.py` adds causal (past-only) features that the live engine doesn't track today:
+- **Product history:** the product's smoothed purchase rate and cart rate so far.
+- **Shopper session:** events, views, carts and buys so far in the session, seconds since the session started, and how many times this product was already seen in the session.
+
+| Features | Test AUC | Log loss |
+|---|---|---|
+| Base 4 (live today) | 0.718 | 0.2354 |
+| + product history | 0.739 | 0.2325 |
+| + session | 0.783 | 0.2210 |
+| + both | **0.789** | 0.2197 |
+
+They weren't shipped, for two reasons:
+1. **Pricing gets less stable, not better.** With session features the price effect looks weaker, and the revenue-maximizing price jumps to about 1.28× base, close to the guardrail. AUC measures who will buy, not how price changes buying. Price response is still limited by promotion confounding.
+2. **The simulated event producer has no real sessions** (random users), so these features would be noise in the live demo.
+
+Shipping them would mean the Go engine tracks per-session and per-product counters in Redis, plus new proto fields. It's worth doing only together with real or replayed session traffic.
+
 ## Reproduce
 
 Nothing is installed on the host. Training runs in Docker:

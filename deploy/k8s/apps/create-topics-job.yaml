@@ -1,0 +1,17 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-topics
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      containers:
+        - name: create-topics
+          image: dpe-backend:local
+          imagePullPolicy: IfNotPresent
+          command: ["create-topics"]
+          envFrom:
+            - configMapRef: {name: dpe-config}

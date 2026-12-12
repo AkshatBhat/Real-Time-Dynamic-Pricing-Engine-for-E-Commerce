@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/IBM/sarama"
@@ -10,6 +12,9 @@ import (
 
 func main() {
 	brokers := []string{"localhost:9092"}
+	if raw := strings.TrimSpace(os.Getenv("KAFKA_BROKERS")); raw != "" {
+		brokers = strings.Split(raw, ",")
+	}
 	config := sarama.NewConfig()
 	config.Version = sarama.V2_5_0_0 // Adjust based on your Kafka version
 	admin, err := sarama.NewClusterAdmin(brokers, config)

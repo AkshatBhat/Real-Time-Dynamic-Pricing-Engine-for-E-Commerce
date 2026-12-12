@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-server
+spec:
+  # Stateless; each replica reads price-updates itself for its WebSocket clients.
+  replicas: 2
+  selector:
+    matchLabels: {app: api-server}
+  template:
+    metadata:
+      labels: {app: api-server}
+    spec:
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-deps
+          image: dpe-backend:local
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c", "for hp in kafka:9092 redis:6379 oracle:1521; do until (echo > /dev/tcp/${hp%:*}/${hp#*:}) 2>/dev/null; do echo waiting for $hp; sleep 3; done; done"]
+      containers:
+        - name: api-server
+          image: dpe-backend:local
+          imagePullPolicy: IfNotPresent
+          command: ["api-server"]
+          envFrom:
+            - configMapRef: {name: dpe-config}
+          env:
+            - name: ORACLE_DSN
+              valueFrom: {secretKeyRef: {name: dpe-secrets, key: ORACLE_DSN}}
+            - name: ADMIN_API_KEY
+              valueFrom: {secretKeyRef: {name: dpe-secrets, key: ADMIN_API_KEY}}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 250m, memory: 64Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-server
+spec:
+  type: LoadBalancer   # Docker Desktop exposes LoadBalancer services on localhost
+  selector: {app: api-server}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}

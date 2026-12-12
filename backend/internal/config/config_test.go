@@ -255,3 +255,16 @@ func TestLoadAPIConfigAPIKeyHeaderDefault(t *testing.T) {
 		t.Fatalf("unexpected default API key header: %q", cfg.APIKeyHeader)
 	}
 }
+
+func TestLoadPricingEngineConfigAcceptsDNSSchemeInferenceAddr(t *testing.T) {
+	t.Setenv(envInferenceMode, InferenceModeActive)
+	t.Setenv(envInferenceAddr, "dns:///cpp-inference-headless:50051")
+
+	cfg, err := LoadPricingEngineConfig()
+	if err != nil {
+		t.Fatalf("expected dns:/// target to be accepted, got %v", err)
+	}
+	if cfg.InferenceGRPCAddr != "dns:///cpp-inference-headless:50051" {
+		t.Fatalf("unexpected inference addr %q", cfg.InferenceGRPCAddr)
+	}
+}

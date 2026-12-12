@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: event-producer
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: event-producer}
+  template:
+    metadata:
+      labels: {app: event-producer}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: event-producer
+          image: dpe-backend:local
+          imagePullPolicy: IfNotPresent
+          command: ["event-producer"]
+          envFrom:
+            - configMapRef: {name: dpe-config}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}

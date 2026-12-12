@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: oracle
+spec:
+  serviceName: oracle
+  replicas: 1
+  selector:
+    matchLabels: {app: oracle}
+  template:
+    metadata:
+      labels: {app: oracle}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 54321
+      initContainers:
+        # local-path volumes are root-owned; the Oracle image runs as uid 54321.
+        - name: fix-permissions
+          image: gvenzl/oracle-free:23.26.1-slim
+          imagePullPolicy: IfNotPresent
+          securityContext: {runAsUser: 0}
+          command: ["sh", "-c", "chown -R 54321:54321 /opt/oracle/oradata"]
+          volumeMounts:
+            - {name: oradata, mountPath: /opt/oracle/oradata}
+      containers:
+        - name: oracle
+          image: gvenzl/oracle-free:23.26.1-slim
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ORACLE_PASSWORD
+              valueFrom: {secretKeyRef: {name: dpe-secrets, key: ORACLE_PASSWORD}}
+            - {name: APP_USER, value: pricing}
+            - name: APP_USER_PASSWORD
+              valueFrom: {secretKeyRef: {name: dpe-secrets, key: APP_USER_PASSWORD}}
+          ports:
+            - containerPort: 1521
+          startupProbe:            # first boot creates the database (a few minutes)
+            exec: {command: ["healthcheck.sh"]}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: ["healthcheck.sh"]}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {memory: 3Gi}
+          volumeMounts:
+            - {name: oradata, mountPath: /opt/oracle/oradata}
+            - {name: init, mountPath: /container-entrypoint-initdb.d}
+      volumes:
+        - name: init
+          configMap: {name: oracle-init, defaultMode: 0755}
+  volumeClaimTemplates:
+    - metadata:
+        name: oradata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: {storage: 8Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oracle
+spec:
+  selector: {app: oracle}
+  ports:
+    - port: 1521

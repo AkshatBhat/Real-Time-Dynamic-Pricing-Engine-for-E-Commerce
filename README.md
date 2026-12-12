@@ -37,6 +37,7 @@ The system consumes product interaction events, computes demand-weighted prices 
   - Manual price override set/remove
   - Product history chart
 - Static API-key auth for sensitive routes (`override` and `history`)
+- Container images for every service and Kubernetes manifests (`deploy/k8s/`), verified on Docker Desktop Kubernetes
 
 ## Architecture
 
@@ -102,6 +103,14 @@ These numbers are from a MacBook (Apple Silicon) with everything in local Docker
 | API, 1,000 simulated users at 1 req/s each, 30 s | 30,000 requests, 0 errors, p50 2.9 ms, **p95 49 ms**, p99 203 ms |
 | API, 1,000 users nonstop (stress) | ~4,400 req/s, 0 errors, p50 158 ms, p95 675 ms |
 
+On **local Kubernetes** (Docker Desktop, 2 API pods, 2 C++ pods), see [deploy/k8s/README.md](deploy/k8s/README.md):
+
+| Test | Result |
+|---|---|
+| 20,000-event burst, C++ model in the loop | ~1,050 events/s; C++ calls round-robined 10,031 / 10,032 across pods |
+| API, 1,000 simulated users at 1 req/s | 0 errors, p50 2.7 ms, p95 50 ms, **p99 133 ms** |
+| API, 1,000 users nonstop | **21,700 req/s**, 0 errors, p95 139 ms |
+
 ## Repository Layout
 
 ```text
@@ -114,6 +123,7 @@ backend/
     config/
     db/
     inference/
+deploy/k8s/      (Kubernetes manifests, kustomize)
 cpp-inference/
   model/        (trained ONNX model + metadata + parity vectors)
 ml/             (training pipeline, Dockerized)

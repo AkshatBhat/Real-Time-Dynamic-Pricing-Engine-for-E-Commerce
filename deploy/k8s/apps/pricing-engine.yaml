@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-engine
+spec:
+  # Exactly one: the engine reads Kafka partition 0 directly (no consumer group),
+  # so a second replica would price every event twice.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: pricing-engine}
+  template:
+    metadata:
+      labels: {app: pricing-engine}
+    spec:
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-deps
+          image: dpe-backend:local
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c", "for hp in kafka:9092 redis:6379 oracle:1521; do until (echo > /dev/tcp/${hp%:*}/${hp#*:}) 2>/dev/null; do echo waiting for $hp; sleep 3; done; done"]
+      containers:
+        - name: pricing-engine
+          image: dpe-backend:local
+          imagePullPolicy: IfNotPresent
+          command: ["pricing-engine"]
+          envFrom:
+            - configMapRef: {name: dpe-config}
+          env:
+            - name: ORACLE_DSN
+              valueFrom: {secretKeyRef: {name: dpe-secrets, key: ORACLE_DSN}}
+          resources:
+            requests: {cpu: 250m, memory: 64Mi}
+            limits: {memory: 256Mi}

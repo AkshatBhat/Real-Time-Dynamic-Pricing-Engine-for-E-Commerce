@@ -182,9 +182,18 @@ func LoadPricingEngineConfig() (PricingEngineConfig, error) {
 
 	inferenceAddr := strings.TrimSpace(envOrDefault(envInferenceAddr, defaultInferenceAddr))
 	if inferenceMode != InferenceModeDisabled {
-		inferenceAddr, err = validateHostPort(envInferenceAddr, inferenceAddr)
+		// Allow an explicit gRPC "dns:///" target (used with a headless Service so
+		// the client can round-robin across sidecar pods); validate the host:port part.
+		const dnsScheme = "dns:///"
+		hostPort := strings.TrimPrefix(inferenceAddr, dnsScheme)
+		hostPort, err = validateHostPort(envInferenceAddr, hostPort)
 		if err != nil {
 			return PricingEngineConfig{}, err
+		}
+		if strings.HasPrefix(inferenceAddr, dnsScheme) {
+			inferenceAddr = dnsScheme + hostPort
+		} else {
+			inferenceAddr = hostPort
 		}
 	}
 

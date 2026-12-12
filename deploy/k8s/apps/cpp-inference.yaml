@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpp-inference
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: cpp-inference}
+  template:
+    metadata:
+      labels: {app: cpp-inference}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: cpp-inference
+          image: dpe-cpp-inference:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: INFERENCE_GRPC_LISTEN_ADDR, value: "0.0.0.0:50051"}
+            - {name: PRICING_MODEL_REQUIRED, value: "1"}   # fail fast instead of silently serving the mock
+          ports:
+            - {name: grpc, containerPort: 50051}
+          readinessProbe:
+            tcpSocket: {port: 50051}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 50051}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+---
+# Headless: DNS returns every pod IP so the Go gRPC client can round-robin
+# (gRPC keeps long-lived HTTP/2 connections, which a ClusterIP would pin to one pod).
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpp-inference-headless
+spec:
+  clusterIP: None
+  selector: {app: cpp-inference}
+  ports:
+    - {name: grpc, port: 50051}

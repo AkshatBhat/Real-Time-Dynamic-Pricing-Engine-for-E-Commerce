@@ -102,9 +102,13 @@ func NewGRPCClient(addr string, timeout time.Duration) (*Client, error) {
 		return nil, err
 	}
 
+	// round_robin spreads calls across every address the target resolves to.
+	// With a Kubernetes headless Service (dns:///cpp-inference-headless:50051)
+	// that is every sidecar pod; with a single address it behaves like pick_first.
 	conn, err := grpc.NewClient(
 		trimmedAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create inference grpc client: %w", err)

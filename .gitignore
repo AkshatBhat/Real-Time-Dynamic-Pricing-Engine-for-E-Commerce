@@ -45,3 +45,7 @@ tmp-*/
 
 # Training data (REES46 license: do not redistribute)
 data/
+
+# Python caches
+__pycache__/
+*.pyc

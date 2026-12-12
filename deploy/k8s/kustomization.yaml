@@ -1,0 +1,52 @@
+# Local Kubernetes deployment (Docker Desktop). Apply with:
+#   kubectl apply -k deploy/k8s
+# See deploy/k8s/README.md for the full walkthrough.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dpe
+
+resources:
+  - namespace.yaml
+  - infra/zookeeper.yaml
+  - infra/kafka.yaml
+  - infra/redis.yaml
+  - infra/oracle.yaml
+  - apps/create-topics-job.yaml
+  - apps/cpp-inference.yaml
+  - apps/pricing-engine.yaml
+  - apps/api-server.yaml
+  - apps/event-producer.yaml
+  - apps/frontend.yaml
+
+configMapGenerator:
+  - name: dpe-config
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+      - REDIS_ADDR=redis:6379
+      - PRODUCT_EVENTS_TOPIC=product-events
+      - PRICE_UPDATES_TOPIC=price-updates
+      - API_PORT=8080
+      - ORACLE_TIMEZONE=UTC
+      - INFERENCE_MODE=active
+      - INFERENCE_GRPC_ADDR=dns:///cpp-inference-headless:50051
+      - INFERENCE_TIMEOUT_MS=20
+      - INFERENCE_FAILURE_POLICY=formula_fallback
+      - INFERENCE_FEATURE_SCHEMA_VERSION=v1
+  - name: oracle-init
+    files:
+      - infra/oracle-init/01_create_tables.sql
+      - infra/oracle-init/02_run_as_pricing.sh
+
+# LOCAL-ONLY credentials, identical to docker-compose.yml / .env.example.
+# For a real cluster replace these with a secret manager (e.g. AWS Secrets Manager + External Secrets).
+secretGenerator:
+  - name: dpe-secrets
+    literals:
+      - ADMIN_API_KEY=local-admin-key
+      - ORACLE_DSN=pricing/pricingpass@oracle:1521/FREEPDB1
+      - ORACLE_PASSWORD=oracle
+      - APP_USER_PASSWORD=pricingpass
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: dynamic-pricing-engine
