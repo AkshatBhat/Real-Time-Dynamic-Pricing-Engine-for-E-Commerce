@@ -27,6 +27,11 @@ func TestLoadPricingEngineConfigEnvOverride(t *testing.T) {
 	t.Setenv(envOracleDSN, "pricing/pricingpass@oracle-host:1521/FREEPDB1")
 	t.Setenv(envOracleLibDir, "/opt/oracle/client")
 	t.Setenv(envOracleTimezone, "America/Chicago")
+	t.Setenv(envInferenceMode, InferenceModeActive)
+	t.Setenv(envInferenceAddr, "inference-host:50051")
+	t.Setenv(envInferenceTimeoutMS, "45")
+	t.Setenv(envInferenceFail, InferenceFailurePolicyFormulaFallback)
+	t.Setenv(envFeatureSchema, "v9")
 
 	cfg, err := LoadPricingEngineConfig()
 	if err != nil {
@@ -53,6 +58,21 @@ func TestLoadPricingEngineConfigEnvOverride(t *testing.T) {
 	}
 	if cfg.OracleTimezone != "America/Chicago" {
 		t.Fatalf("unexpected oracle timezone: %q", cfg.OracleTimezone)
+	}
+	if cfg.InferenceMode != InferenceModeActive {
+		t.Fatalf("unexpected inference mode: %q", cfg.InferenceMode)
+	}
+	if cfg.InferenceGRPCAddr != "inference-host:50051" {
+		t.Fatalf("unexpected inference address: %q", cfg.InferenceGRPCAddr)
+	}
+	if cfg.InferenceTimeoutMS != 45 {
+		t.Fatalf("unexpected inference timeout: %d", cfg.InferenceTimeoutMS)
+	}
+	if cfg.InferencePolicy != InferenceFailurePolicyFormulaFallback {
+		t.Fatalf("unexpected inference policy: %q", cfg.InferencePolicy)
+	}
+	if cfg.FeatureSchema != "v9" {
+		t.Fatalf("unexpected inference feature schema: %q", cfg.FeatureSchema)
 	}
 }
 
@@ -148,6 +168,65 @@ func TestLoadConfigInvalidValues(t *testing.T) {
 	t.Setenv(envAPIKeyHeader, "invalid key")
 	if _, err := LoadAPIConfig(); err == nil {
 		t.Fatalf("expected invalid API_KEY_HEADER to fail")
+	}
+
+	t.Setenv(envAPIKeyHeader, "")
+	t.Setenv(envInferenceMode, "bad-mode")
+	if _, err := LoadPricingEngineConfig(); err == nil {
+		t.Fatalf("expected invalid INFERENCE_MODE to fail")
+	}
+
+	t.Setenv(envInferenceMode, InferenceModeActive)
+	t.Setenv(envInferenceAddr, "invalid-inference-addr")
+	if _, err := LoadPricingEngineConfig(); err == nil {
+		t.Fatalf("expected invalid INFERENCE_GRPC_ADDR to fail")
+	}
+
+	t.Setenv(envInferenceAddr, "localhost:50051")
+	t.Setenv(envInferenceTimeoutMS, "0")
+	if _, err := LoadPricingEngineConfig(); err == nil {
+		t.Fatalf("expected invalid INFERENCE_TIMEOUT_MS to fail")
+	}
+
+	t.Setenv(envInferenceTimeoutMS, "20")
+	t.Setenv(envInferenceFail, "bad-policy")
+	if _, err := LoadPricingEngineConfig(); err == nil {
+		t.Fatalf("expected invalid INFERENCE_FAILURE_POLICY to fail")
+	}
+}
+
+func TestLoadPricingEngineConfigInferenceDefaults(t *testing.T) {
+	t.Setenv(envKafkaBrokers, "")
+	t.Setenv(envRedisAddr, "")
+	t.Setenv(envProductEventsTopic, "")
+	t.Setenv(envPriceUpdatesTopic, "")
+	t.Setenv(envOracleDSN, "")
+	t.Setenv(envOracleLibDir, "")
+	t.Setenv(envOracleTimezone, "")
+	t.Setenv(envInferenceMode, "")
+	t.Setenv(envInferenceAddr, "")
+	t.Setenv(envInferenceTimeoutMS, "")
+	t.Setenv(envInferenceFail, "")
+	t.Setenv(envFeatureSchema, "")
+
+	cfg, err := LoadPricingEngineConfig()
+	if err != nil {
+		t.Fatalf("expected default inference config, got error: %v", err)
+	}
+	if cfg.InferenceMode != defaultInferenceMode {
+		t.Fatalf("unexpected default inference mode: %q", cfg.InferenceMode)
+	}
+	if cfg.InferenceGRPCAddr != defaultInferenceAddr {
+		t.Fatalf("unexpected default inference grpc addr: %q", cfg.InferenceGRPCAddr)
+	}
+	if cfg.InferenceTimeoutMS != 20 {
+		t.Fatalf("unexpected default inference timeout: %d", cfg.InferenceTimeoutMS)
+	}
+	if cfg.InferencePolicy != defaultInferenceFail {
+		t.Fatalf("unexpected default inference policy: %q", cfg.InferencePolicy)
+	}
+	if cfg.FeatureSchema != defaultFeatureSchema {
+		t.Fatalf("unexpected default feature schema: %q", cfg.FeatureSchema)
 	}
 }
 

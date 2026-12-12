@@ -43,5 +43,15 @@ services:
       interval: 10s
       retries: 5
 
+  cpp-inference:
+    build:
+      context: .
+      dockerfile: cpp-inference/Dockerfile
+    profiles: ["inference"]
+    environment:
+      INFERENCE_GRPC_LISTEN_ADDR: 0.0.0.0:50051
+    ports:
+      - "50051:50051"
+
 volumes:
   oracle-data:

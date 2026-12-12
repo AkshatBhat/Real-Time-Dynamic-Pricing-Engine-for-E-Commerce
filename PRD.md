@@ -6,7 +6,7 @@
 
 ## 2. Overview
 
-Build a full-stack, event-driven e-commerce pricing platform that updates product prices in near real time based on user activity signals such as views, cart additions, and purchases. The system should expose live product pricing through an API, persist price history, and support future admin price overrides.
+Build a full-stack, event-driven e-commerce pricing platform that updates product prices in near real time based on user activity signals such as views, cart additions, and purchases. The system should expose live product pricing through an API, persist price history, support admin price overrides, and route pricing inference through a C++ sidecar over gRPC.
 
 This project is intended as a strong MVP for resume and demo purposes, with local-first development and later AWS deployment.
 
@@ -14,16 +14,17 @@ This project is intended as a strong MVP for resume and demo purposes, with loca
 
 * Build a realistic event-driven backend using Kafka and Go
 * Compute dynamic prices from streaming demand signals
+* Integrate a low-latency C++ inference-serving path over gRPC
 * Serve latest price and demand through a REST API
 * Persist price history in Oracle DB
-* Support later extension for admin overrides and frontend dashboards
+* Support frontend dashboards and override workflows
 * Keep architecture production-inspired but MVP-feasible
 
 ## 4. Non-Goals
 
 * Full authentication/authorization
 * Full checkout/catalog/order management
-* Complex ML-based pricing
+* End-to-end ML training pipeline in the current phase
 * Production-grade observability/security at MVP stage
 * Multi-region or highly available cloud deployment in current phase
 
@@ -61,7 +62,17 @@ This project is intended as a strong MVP for resume and demo purposes, with loca
   * `view = 1`
   * `cart = 3`
   * `purchase = 5`
-* Compute updated price using current demand and event price
+* Compute updated price through inference modes:
+
+  * `disabled`: Go formula only
+  * `shadow`: Go formula for persistence + C++ prediction for comparison logs
+  * `active`: C++ prediction used for persistence/publish
+* Call C++ gRPC inference service in `shadow` and `active` modes
+* Handle inference failure in `active` mode with policy:
+
+  * `hold_last`
+  * `formula_fallback`
+  * `skip`
 * Store latest computed price in Redis
 * Publish computed price to Kafka topic `price-updates`
 * Insert each computed price into Oracle `price_history`
@@ -121,6 +132,8 @@ new_price = event_price + sqrt(demand) * 5
 
 This is a simple heuristic for MVP and can later be replaced with inventory-aware or margin-aware pricing logic.
 
+Current mock-inference parity model in C++ uses the same formula to validate sidecar architecture before ML model rollout.
+
 ## 10. Data Model
 
 ### Kafka Topics
@@ -143,9 +156,11 @@ This is a simple heuristic for MVP and can later be replaced with inventory-awar
 ### Backend
 
 * **Golang**
+* **C++17** (inference sidecar)
 * **Apache Kafka**
 * **Go Chi** for REST API
 * **Sarama / IBM Sarama** for Kafka client
+* **gRPC + Protocol Buffers** for Go↔C++ inference contract
 
 ### Databases / Caching
 
@@ -178,11 +193,13 @@ This is a simple heuristic for MVP and can later be replaced with inventory-awar
 
 1. Event Producer sends fake e-commerce events to Kafka
 2. Pricing Engine consumes events from Kafka
-3. Pricing Engine updates Redis demand and price
-4. Pricing Engine publishes price updates to Kafka
-5. Pricing Engine writes price history to Oracle
-6. API Server serves latest price and demand from Redis
-7. SQL Developer can inspect Oracle history
+3. Pricing Engine updates Redis demand
+4. Pricing Engine resolves new price via inference mode (Go formula and/or C++ gRPC sidecar)
+5. Pricing Engine updates Redis price
+6. Pricing Engine publishes price updates to Kafka
+7. Pricing Engine writes price history to Oracle
+8. API Server serves latest price and demand from Redis/Oracle override rules
+9. SQL Developer can inspect Oracle history
 
 ## 13. Success Criteria
 
@@ -225,8 +242,8 @@ At minimum, the project should include:
 ## 15. Future Enhancements
 
 * Manual override API + UI
-* Frontend dashboard
-* Inventory-aware pricing
+* ONNX Runtime-backed model inside C++ inference sidecar
+* Inventory-aware pricing features
 * Competitor price ingestion
 * Historical analytics
 * Rate limiting, auth, admin roles

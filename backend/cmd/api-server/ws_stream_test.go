@@ -113,19 +113,17 @@ func TestPriceUpdateHubDropsSlowClient(t *testing.T) {
 		NewPrice:  150.25,
 		Timestamp: 1710000000,
 	})
+	time.Sleep(50 * time.Millisecond)
 
-	select {
-	case <-slowClient.send:
-	case <-time.After(1 * time.Second):
-		t.Fatalf("timed out waiting to drain slow client buffer")
-	}
-
-	select {
-	case _, ok := <-slowClient.send:
-		if ok {
-			t.Fatalf("expected slow client send channel to be closed")
+	timeout := time.After(1 * time.Second)
+	for {
+		select {
+		case _, ok := <-slowClient.send:
+			if !ok {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for slow client cleanup")
 		}
-	case <-time.After(1 * time.Second):
-		t.Fatalf("timed out waiting for slow client cleanup")
 	}
 }

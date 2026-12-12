@@ -17,6 +17,8 @@ Make sure the following are installed:
 * **Git**
 * **Docker Desktop**
 * **Oracle SQL Developer** or **DBeaver** (optional, for GUI DB inspection)
+* **CMake** (for C++ inference sidecar build)
+* **protobuf + gRPC C++ toolchain** (`protoc`, `grpc_cpp_plugin`, headers/libs)
 
 Check versions:
 
@@ -26,6 +28,8 @@ node -v
 npm -v
 git --version
 docker --version
+cmake --version
+protoc --version
 ```
 
 ---
@@ -414,7 +418,7 @@ go get github.com/godror/godror
 
 ---
 
-## 12. Runtime Configuration (Phase 5)
+## 12. Runtime Configuration (Phase 9)
 
 All backend services use shared env-based config with local-first defaults:
 
@@ -428,6 +432,11 @@ All backend services use shared env-based config with local-first defaults:
 * `ORACLE_DSN=pricing/pricingpass@localhost:1521/FREEPDB1`
 * `ORACLE_LIB_DIR=` (optional)
 * `ORACLE_TIMEZONE=UTC`
+* `INFERENCE_MODE=disabled` (`disabled|shadow|active`)
+* `INFERENCE_GRPC_ADDR=localhost:50051`
+* `INFERENCE_TIMEOUT_MS=20`
+* `INFERENCE_FAILURE_POLICY=hold_last` (`hold_last|formula_fallback|skip`)
+* `INFERENCE_FEATURE_SCHEMA_VERSION=v1`
 
 The Go services auto-load values from a `.env` file in the repo root, so you can set local values once there and run commands without prefixing env vars each time.
 
@@ -489,6 +498,26 @@ go run ./tools/create_topics.go
 go run ./backend/cmd/pricing-engine
 ```
 
+If you use `INFERENCE_MODE=shadow` or `INFERENCE_MODE=active`, start C++ inference sidecar before pricing-engine:
+
+```bash
+./tools/generate_pricing_proto.sh
+./tools/build_cpp_inference.sh
+./cpp-inference/build/cpp-inference
+```
+
+You can also run it in Docker Compose profile (no local cmake/protobuf/gRPC needed):
+
+```bash
+docker compose --profile inference up -d --build cpp-inference
+```
+
+Run the C++ unit tests inside the image:
+
+```bash
+docker run --rm dynamic-pricing-engine-cpp-inference sh -c 'cmake --build cpp-inference/build && cd cpp-inference/build && ctest --output-on-failure'
+```
+
 ### Step 4: Run API server
 
 ```bash
@@ -530,6 +559,10 @@ Open `http://localhost:3000`.
 * Seeds baseline catalog state at startup (`demand=0`, base Redis price, and ensures a one-time `base` row in Oracle history)
 * Updates demand score in Redis using weighted values
 * Computes dynamic prices
+* Supports inference modes:
+  * `disabled`: Go formula only
+  * `shadow`: Go formula persists + C++ inference logged for comparison
+  * `active`: C++ inferred price used for persistence/publish
 * Stores latest price in Redis for each valid consumed event
 * Inserts price history into Oracle DB for each valid consumed event
 * Publishes latest price to Kafka topic `price-updates` with bounded retry backoff
@@ -628,6 +661,12 @@ Optional WebSocket integration smoke test (requires Docker services + pricing-en
 go test -tags=integration ./backend/integration -run TestWebSocketPriceUpdateSmoke -count=1
 ```
 
+Pricing-engine mode/failure-policy tests are included in standard suite:
+
+```bash
+go test ./backend/cmd/pricing-engine -count=1
+```
+
 ---
 
 ## 16. Validate Oracle Inserts
@@ -673,6 +712,17 @@ docker compose up -d
 
 If you set `ORACLE_LIB_DIR`, make sure Oracle Instant Client is downloaded and the path is correct.
 
+### Go service crashes on startup with `SIGSEGV ... dpiContext_createWithParams` (macOS)
+
+Seen on macOS 26 (Apple Silicon) with Oracle Instant Client 23: `pricing-engine` (and sometimes `api-server`) segfaults inside the Oracle client while creating its first connection. It happens when the `GODEBUG` environment variable is **unset**. Setting it, even to an empty value, makes startup reliable:
+
+```bash
+GODEBUG= go run ./backend/cmd/pricing-engine
+GODEBUG= go run ./backend/cmd/api-server
+```
+
+Root cause is still under investigation; this is a workaround.
+
 ### API returns wrong price
 
 If an override exists in Oracle, `GET /price` intentionally returns override price. Delete the override to return to dynamic Redis pricing.
@@ -684,6 +734,63 @@ In the terminal running it:
 ```bash
 Ctrl+C
 ```
+
+### C++ inference gRPC build errors (`grpc_cpp_plugin` / headers not found)
+
+Install protobuf and gRPC C++ development tooling first, then rerun:
+
+```bash
+./tools/generate_pricing_proto.sh
+./tools/build_cpp_inference.sh
+```
+
+### Pricing-engine inference timeout/unavailable sidecar
+
+If `INFERENCE_MODE=active` and sidecar is unavailable:
+
+* `INFERENCE_FAILURE_POLICY=hold_last` keeps last Redis price
+* `INFERENCE_FAILURE_POLICY=formula_fallback` uses Go formula
+* `INFERENCE_FAILURE_POLICY=skip` skips this event update
+
+For local smoke testing, keep:
+
+```bash
+INFERENCE_MODE=disabled
+```
+
+### Load testing
+
+Two small Go tools measure throughput and latency. Start the full stack first (Docker services, topics, `pricing-engine`, `api-server`). Run the pricing engine in `INFERENCE_MODE=active` to include the C++ sidecar in the measurement.
+
+**Pricing-engine throughput.** Send a burst of events to Kafka, then count how fast the engine works through them:
+
+```bash
+go run ./backend/cmd/event-burst -n 20000
+```
+
+Watch the pricing-engine log (`💸 Product ... new price` lines) and note how long it takes to process all 20,000. Each event goes through Redis, the C++ gRPC call, the Oracle insert and the Kafka publish. Check that no `formula_fallback` happened and that the sidecar logged `"status":"ok"` for each call:
+
+```bash
+docker compose --profile inference logs cpp-inference | grep -c '"status":"ok"'
+```
+
+**API latency under concurrent users.** Simulate N users calling `GET /price/{id}`:
+
+```bash
+ulimit -n 10240
+go run ./backend/cmd/api-loadtest -c 1000 -d 30s -think 1s   # 1,000 users, one request per second each
+go run ./backend/cmd/api-loadtest -c 1000 -d 20s             # 1,000 users, nonstop (stress)
+```
+
+`-think` is the pause each user takes between requests. With `-think 0` every user fires nonstop, which is much harsher than real traffic.
+
+**Reference results** (MacBook Apple Silicon, everything in local Docker, 2026-12-12, `INFERENCE_MODE=active`):
+
+| Test | Result |
+|---|---|
+| 20,000-event burst | Drained in ~26 s ≈ 770 events/s (≈66M events/day capacity); 0 fallbacks; 20,156 C++ predictions; Oracle `price_history` rows matched |
+| 1,000 users, 1 req/s each, 30 s | 30,000 requests, 0 errors, p50 2.9 ms, p95 49 ms, p99 203 ms |
+| 1,000 users, nonstop, 20 s | ~4,400 req/s, 0 errors, p50 158 ms, p95 675 ms |
 
 ---
 

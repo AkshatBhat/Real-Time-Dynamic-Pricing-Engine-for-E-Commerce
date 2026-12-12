@@ -23,6 +23,13 @@ frontend/.next/
 frontend/out/
 frontend/.turbo/
 
+# C++ inference build artifacts
+cpp-inference/build/
+cpp-inference/generated/*.pb.h
+cpp-inference/generated/*.pb.cc
+cpp-inference/generated/*.grpc.pb.h
+cpp-inference/generated/*.grpc.pb.cc
+
 # Logs and temporary files
 *.log
 tmp/

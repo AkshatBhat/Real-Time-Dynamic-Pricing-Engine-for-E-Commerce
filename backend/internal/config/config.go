@@ -12,24 +12,46 @@ import (
 )
 
 const (
-	defaultKafkaBrokers   = "localhost:9092"
-	defaultRedisAddr      = "localhost:6379"
-	defaultProductEvents  = "product-events"
-	defaultPriceUpdates   = "price-updates"
-	defaultAPIPort        = "8080"
-	defaultAPIKeyHeader   = "X-API-Key"
-	defaultOracleDSN      = "pricing/pricingpass@localhost:1521/FREEPDB1"
-	defaultOracleTimezone = "UTC"
-	envKafkaBrokers       = "KAFKA_BROKERS"
-	envRedisAddr          = "REDIS_ADDR"
-	envProductEventsTopic = "PRODUCT_EVENTS_TOPIC"
-	envPriceUpdatesTopic  = "PRICE_UPDATES_TOPIC"
-	envAPIPort            = "API_PORT"
-	envAdminAPIKey        = "ADMIN_API_KEY"
-	envAPIKeyHeader       = "API_KEY_HEADER"
-	envOracleDSN          = "ORACLE_DSN"
-	envOracleLibDir       = "ORACLE_LIB_DIR"
-	envOracleTimezone     = "ORACLE_TIMEZONE"
+	defaultKafkaBrokers       = "localhost:9092"
+	defaultRedisAddr          = "localhost:6379"
+	defaultProductEvents      = "product-events"
+	defaultPriceUpdates       = "price-updates"
+	defaultAPIPort            = "8080"
+	defaultAPIKeyHeader       = "X-API-Key"
+	defaultOracleDSN          = "pricing/pricingpass@localhost:1521/FREEPDB1"
+	defaultOracleTimezone     = "UTC"
+	defaultInferenceMode      = InferenceModeDisabled
+	defaultInferenceAddr      = "localhost:50051"
+	defaultInferenceTimeoutMS = "20"
+	defaultInferenceFail      = InferenceFailurePolicyHoldLast
+	defaultFeatureSchema      = "v1"
+	envKafkaBrokers           = "KAFKA_BROKERS"
+	envRedisAddr              = "REDIS_ADDR"
+	envProductEventsTopic     = "PRODUCT_EVENTS_TOPIC"
+	envPriceUpdatesTopic      = "PRICE_UPDATES_TOPIC"
+	envAPIPort                = "API_PORT"
+	envAdminAPIKey            = "ADMIN_API_KEY"
+	envAPIKeyHeader           = "API_KEY_HEADER"
+	envOracleDSN              = "ORACLE_DSN"
+	envOracleLibDir           = "ORACLE_LIB_DIR"
+	envOracleTimezone         = "ORACLE_TIMEZONE"
+	envInferenceMode          = "INFERENCE_MODE"
+	envInferenceAddr          = "INFERENCE_GRPC_ADDR"
+	envInferenceTimeoutMS     = "INFERENCE_TIMEOUT_MS"
+	envInferenceFail          = "INFERENCE_FAILURE_POLICY"
+	envFeatureSchema          = "INFERENCE_FEATURE_SCHEMA_VERSION"
+)
+
+const (
+	InferenceModeDisabled = "disabled"
+	InferenceModeShadow   = "shadow"
+	InferenceModeActive   = "active"
+)
+
+const (
+	InferenceFailurePolicyFormulaFallback = "formula_fallback"
+	InferenceFailurePolicyHoldLast        = "hold_last"
+	InferenceFailurePolicySkip            = "skip"
 )
 
 var dotenvLoadOnce sync.Once
@@ -48,6 +70,11 @@ type PricingEngineConfig struct {
 	OracleDSN          string
 	OracleLibDir       string
 	OracleTimezone     string
+	InferenceMode      string
+	InferenceGRPCAddr  string
+	InferenceTimeoutMS int
+	InferencePolicy    string
+	FeatureSchema      string
 }
 
 type APIConfig struct {
@@ -119,6 +146,34 @@ func LoadPricingEngineConfig() (PricingEngineConfig, error) {
 		return PricingEngineConfig{}, fmt.Errorf("%s cannot be empty", envOracleDSN)
 	}
 
+	inferenceMode, err := validateInferenceMode(envOrDefault(envInferenceMode, defaultInferenceMode))
+	if err != nil {
+		return PricingEngineConfig{}, err
+	}
+
+	inferenceTimeoutMS, err := parsePositiveInt(envInferenceTimeoutMS, envOrDefault(envInferenceTimeoutMS, defaultInferenceTimeoutMS))
+	if err != nil {
+		return PricingEngineConfig{}, err
+	}
+
+	inferencePolicy, err := validateInferenceFailurePolicy(envOrDefault(envInferenceFail, defaultInferenceFail))
+	if err != nil {
+		return PricingEngineConfig{}, err
+	}
+
+	featureSchema := strings.TrimSpace(envOrDefault(envFeatureSchema, defaultFeatureSchema))
+	if featureSchema == "" {
+		return PricingEngineConfig{}, fmt.Errorf("%s cannot be empty", envFeatureSchema)
+	}
+
+	inferenceAddr := strings.TrimSpace(envOrDefault(envInferenceAddr, defaultInferenceAddr))
+	if inferenceMode != InferenceModeDisabled {
+		inferenceAddr, err = validateHostPort(envInferenceAddr, inferenceAddr)
+		if err != nil {
+			return PricingEngineConfig{}, err
+		}
+	}
+
 	return PricingEngineConfig{
 		KafkaBrokers:       brokers,
 		RedisAddr:          redisAddr,
@@ -127,6 +182,11 @@ func LoadPricingEngineConfig() (PricingEngineConfig, error) {
 		OracleDSN:          oracleDSN,
 		OracleLibDir:       strings.TrimSpace(os.Getenv(envOracleLibDir)),
 		OracleTimezone:     envOrDefault(envOracleTimezone, defaultOracleTimezone),
+		InferenceMode:      inferenceMode,
+		InferenceGRPCAddr:  inferenceAddr,
+		InferenceTimeoutMS: inferenceTimeoutMS,
+		InferencePolicy:    inferencePolicy,
+		FeatureSchema:      featureSchema,
 	}, nil
 }
 
@@ -278,6 +338,35 @@ func parsePort(raw string) (int, error) {
 		return 0, fmt.Errorf("%s must be a number between 1 and 65535, got %q", envAPIPort, raw)
 	}
 	return port, nil
+}
+
+func parsePositiveInt(name, raw string) (int, error) {
+	value := strings.TrimSpace(raw)
+	number, err := strconv.Atoi(value)
+	if err != nil || number < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", name, raw)
+	}
+	return number, nil
+}
+
+func validateInferenceMode(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	switch value {
+	case InferenceModeDisabled, InferenceModeShadow, InferenceModeActive:
+		return value, nil
+	default:
+		return "", fmt.Errorf("%s must be one of %q, %q, %q; got %q", envInferenceMode, InferenceModeDisabled, InferenceModeShadow, InferenceModeActive, raw)
+	}
+}
+
+func validateInferenceFailurePolicy(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	switch value {
+	case InferenceFailurePolicyFormulaFallback, InferenceFailurePolicyHoldLast, InferenceFailurePolicySkip:
+		return value, nil
+	default:
+		return "", fmt.Errorf("%s must be one of %q, %q, %q; got %q", envInferenceFail, InferenceFailurePolicyFormulaFallback, InferenceFailurePolicyHoldLast, InferenceFailurePolicySkip, raw)
+	}
 }
 
 func loadDotEnvIfPresent() error {

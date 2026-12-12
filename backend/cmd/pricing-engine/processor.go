@@ -24,11 +24,17 @@ var eventWeights = map[string]int64{
 
 type processorDependencies struct {
 	incrementDemand func(productID string, delta int64) (int64, error)
+	resolvePrice    func(event ProductEvent, demand int64, goPrice float64) (priceDecision, error)
 	persistPrice    func(productID string, price float64) error
 	persistHistory  func(productID string, price float64) error
 	publishUpdate   func(update PriceUpdate) error
 	nowUnix         func() int64
 	sleep           func(duration time.Duration)
+}
+
+type priceDecision struct {
+	Price float64
+	Skip  bool
 }
 
 func processIncomingEvent(rawMessage []byte, deps processorDependencies) error {
@@ -51,7 +57,20 @@ func processIncomingEvent(rawMessage []byte, deps processorDependencies) error {
 		return fmt.Errorf("increment demand: %w", err)
 	}
 
-	newPrice := computePrice(event.Price, demand)
+	goPrice := computePrice(event.Price, demand)
+	decision := priceDecision{
+		Price: goPrice,
+	}
+	if deps.resolvePrice != nil {
+		decision, err = deps.resolvePrice(event, demand, goPrice)
+		if err != nil {
+			return fmt.Errorf("resolve price: %w", err)
+		}
+	}
+	if decision.Skip {
+		return nil
+	}
+	newPrice := decision.Price
 	logPriceComputation(event.ProductID, newPrice, demand)
 
 	if err := deps.persistPrice(event.ProductID, newPrice); err != nil {

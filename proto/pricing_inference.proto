@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package pricinginference;
+
+option go_package = "dynamic-pricing-engine/backend/internal/inference/pb;pricinginferencepb";
+
+service PricingInferenceService {
+  rpc PredictPrice(PredictPriceRequest) returns (PredictPriceResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message PredictPriceRequest {
+  string product_id = 1;
+  string event_type = 2;
+  double event_price = 3;
+  int64 demand_after_event = 4;
+  int64 event_timestamp = 5;
+  string feature_schema_version = 6;
+}
+
+message PredictPriceResponse {
+  double predicted_price = 1;
+  string model_version = 2;
+  int64 inference_ms = 3;
+  string status = 4;
+  string error_message = 5;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool healthy = 1;
+  string status = 2;
+}

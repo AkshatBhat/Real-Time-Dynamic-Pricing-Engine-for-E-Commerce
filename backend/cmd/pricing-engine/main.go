@@ -100,10 +100,21 @@ func main() {
 	}
 	defer producer.Close()
 
+	inferenceRuntime, err := newInferenceRuntime(cfg, rdb)
+	if err != nil {
+		log.Fatalf("Inference runtime init failed: %v", err)
+	}
+	defer func() {
+		if closeErr := inferenceRuntime.Close(); closeErr != nil {
+			log.Printf("warning: inference runtime close failed: %v", closeErr)
+		}
+	}()
+
 	deps := processorDependencies{
 		incrementDemand: func(productID string, delta int64) (int64, error) {
 			return rdb.IncrBy(ctx, demandKey(productID), delta).Result()
 		},
+		resolvePrice: inferenceRuntime.resolvePrice,
 		persistPrice: func(productID string, price float64) error {
 			return rdb.Set(ctx, priceKey(productID), price, 0).Err()
 		},
