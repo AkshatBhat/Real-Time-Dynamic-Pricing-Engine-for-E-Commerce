@@ -132,7 +132,7 @@ new_price = event_price + sqrt(demand) * 5
 
 This is a simple heuristic for MVP and can later be replaced with inventory-aware or margin-aware pricing logic.
 
-Current mock-inference parity model in C++ uses the same formula to validate sidecar architecture before ML model rollout.
+In `active` mode the C++ sidecar instead serves a LightGBM purchase-probability model (trained on the REES46 cosmetics e-commerce dataset, exported to ONNX, run with ONNX Runtime). It picks the revenue-maximizing price in [0.85, 1.30] × base. The formula stays as the `disabled`-mode price and the `formula_fallback` policy.
 
 ## 10. Data Model
 
@@ -242,7 +242,6 @@ At minimum, the project should include:
 ## 15. Future Enhancements
 
 * Manual override API + UI
-* ONNX Runtime-backed model inside C++ inference sidecar
 * Inventory-aware pricing features
 * Competitor price ingestion
 * Historical analytics

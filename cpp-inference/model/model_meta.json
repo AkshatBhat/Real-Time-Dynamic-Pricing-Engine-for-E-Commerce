@@ -1,0 +1,80 @@
+{
+  "model_version": "lgbm-rees46-20261212",
+  "features": [
+    "rel_price",
+    "log_demand",
+    "is_cart",
+    "hour_utc"
+  ],
+  "monotone_constraints": [
+    -1,
+    1,
+    0,
+    0
+  ],
+  "onnx_input": "features",
+  "onnx_probability_output": "probabilities",
+  "data": {
+    "source": "REES46 eCommerce Events History in Cosmetics Shop (Kaggle, mkechinov)",
+    "url": "https://www.kaggle.com/datasets/mkechinov/ecommerce-events-history-in-cosmetics-shop",
+    "files": [
+      "2019-Dec.csv",
+      "2019-Nov.csv",
+      "2019-Oct.csv",
+      "2020-Feb.csv",
+      "2020-Jan.csv"
+    ],
+    "test_split_from_utc": "2020-02-01"
+  },
+  "metrics": {
+    "auc": 0.7182,
+    "logloss": 0.23538,
+    "logloss_constant_baseline": 0.25745,
+    "best_iteration": 98,
+    "train_rows": 12292669,
+    "test_rows": 2964922,
+    "test_positive_rate": 0.07132
+  },
+  "onnx_parity_max_abs_diff": 1.4492299135748787e-07,
+  "price_response": {
+    "demand_1": {
+      "0.80": 0.02241,
+      "0.85": 0.02241,
+      "0.90": 0.02241,
+      "0.95": 0.02007,
+      "1.00": 0.01737,
+      "1.05": 0.01714,
+      "1.10": 0.01543,
+      "1.15": 0.01294,
+      "1.20": 0.01294,
+      "1.25": 0.01294,
+      "1.30": 0.01127
+    },
+    "demand_20": {
+      "0.80": 0.05815,
+      "0.85": 0.05704,
+      "0.90": 0.05365,
+      "0.95": 0.04955,
+      "1.00": 0.03873,
+      "1.05": 0.03873,
+      "1.10": 0.03873,
+      "1.15": 0.03418,
+      "1.20": 0.03418,
+      "1.25": 0.03418,
+      "1.30": 0.03346
+    },
+    "demand_200": {
+      "0.80": 0.06846,
+      "0.85": 0.06815,
+      "0.90": 0.06115,
+      "0.95": 0.05443,
+      "1.00": 0.03873,
+      "1.05": 0.03873,
+      "1.10": 0.03873,
+      "1.15": 0.03418,
+      "1.20": 0.03418,
+      "1.25": 0.03418,
+      "1.30": 0.03353
+    }
+  }
+}

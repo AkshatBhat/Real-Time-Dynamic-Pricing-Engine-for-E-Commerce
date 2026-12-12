@@ -30,7 +30,8 @@ The system consumes product interaction events, computes demand-weighted prices 
   - `pricing-engine` (consume, compute, persist, publish)
   - `api-server` (REST + WebSocket stream + override/history APIs)
 - C++ service:
-  - `cpp-inference` (gRPC prediction sidecar, mock-parity scorer)
+  - `cpp-inference` (gRPC prediction sidecar): serves a LightGBM model trained on 20.6M real e-commerce events, exported to ONNX and run with ONNX Runtime. It picks the revenue-maximizing price within guardrails. It falls back to a formula scorer if no model is loaded.
+- ML training pipeline (`ml/`): Dockerized Python (pandas, LightGBM, onnxmltools). See [ml/README.md](ml/README.md).
 - Next.js frontend dashboard:
   - Live price updates via WebSocket (`/ws/prices`)
   - Manual price override set/remove
@@ -45,7 +46,7 @@ The system consumes product interaction events, computes demand-weighted prices 
    - resolves new price through inference mode:
      - `disabled`: Go formula only
      - `shadow`: Go formula + C++ comparison logging
-     - `active`: C++ prediction used
+     - `active`: C++ model prediction used (failure policy: `hold_last`, `formula_fallback`, `skip`)
    - writes latest price in Redis
    - inserts Oracle `price_history`
    - publishes `price-updates` event
@@ -58,7 +59,7 @@ The system consumes product interaction events, computes demand-weighted prices 
 ## Why C++ Here
 
 - The pricing path is latency-sensitive and model-serving oriented.
-- C++ sidecar keeps the inference boundary explicit for a future ONNX Runtime model rollout.
+- The C++ sidecar loads the ONNX model once and scores 46 candidate prices per event in a single ONNX Runtime batch. One pricing decision takes about 41 µs at p50 and 53 µs at p99 (isolated benchmark). Under a 20K-event burst it takes 57 µs at p50 and 75 µs at p99.
 - Go remains the orchestration layer (Kafka/Redis/Oracle/API), while C++ focuses on prediction execution.
 
 ## Dynamic Price Calculation
@@ -80,7 +81,26 @@ Where:
 - `current_demand` is the weighted demand after applying the incoming event.
 - `event_price` comes from the incoming event payload.
 - In the current demo producer, `event_price` is a stable catalog base price per product (`PA` to `PJ`), so dynamic movement is driven mainly by demand growth.
-- In Phase 9, C++ mock inference uses the same formula to validate sidecar integration before swapping to a real model.
+- This formula is used in `disabled` mode, and as the `formula_fallback` failure policy.
+
+With `INFERENCE_MODE=active`, the C++ sidecar instead returns:
+
+```text
+price = argmax over r in [0.85, 1.30] (step 0.01) of  base_price * r * P(purchase | r, demand, event_type, hour)
+```
+
+`P(purchase)` comes from the LightGBM model trained in `ml/`. Price can only lower it and demand can only raise it (monotone constraints). See [ml/README.md](ml/README.md) for data, metrics and the known limitation: discounts in the training data are confounded with promotions.
+
+## Measured Performance
+
+These numbers are from a MacBook (Apple Silicon) with everything in local Docker, measured 2026-12-12. To reproduce them, see "Load testing" in SETUP.md.
+
+| Test | Result |
+|---|---|
+| Event throughput, C++ ONNX model in the loop (`active` mode) | 20,000-event burst drained at **~690 events/s** (≈60M/day capacity), 0 fallbacks, 20,029 model decisions |
+| C++ pricing decision (46 candidates, one ONNX batch) | p50 41 µs, p99 53 µs isolated; p50 57 µs, p99 75 µs during the burst |
+| API, 1,000 simulated users at 1 req/s each, 30 s | 30,000 requests, 0 errors, p50 2.9 ms, **p95 49 ms**, p99 203 ms |
+| API, 1,000 users nonstop (stress) | ~4,400 req/s, 0 errors, p50 158 ms, p95 675 ms |
 
 ## Repository Layout
 
@@ -95,6 +115,8 @@ backend/
     db/
     inference/
 cpp-inference/
+  model/        (trained ONNX model + metadata + parity vectors)
+ml/             (training pipeline, Dockerized)
 proto/
 frontend/
 oracle-db-scripts/
@@ -108,7 +130,7 @@ docker-compose.yml
 - Node.js 20+ and npm
 - Docker Desktop
 - Oracle Instant Client (for `godror` on macOS)
-- C++ toolchain for inference sidecar (CMake, protobuf, gRPC C++ libraries)
+- C++ toolchain only if building the sidecar outside Docker (CMake, protobuf, gRPC C++, ONNX Runtime). The Docker build needs none of these on the host.
 
 ## Quick Start
 
@@ -138,12 +160,10 @@ go run ./backend/cmd/api-server
 go run ./backend/cmd/event-producer
 ```
 
-Optional (for inference sidecar in `shadow`/`active` mode): run C++ service.
+Optional (for inference sidecar in `shadow`/`active` mode): run the C++ service with the trained model.
 
 ```bash
-./tools/generate_pricing_proto.sh
-./tools/build_cpp_inference.sh
-./cpp-inference/build/cpp-inference
+docker compose --profile inference up -d --build cpp-inference
 ```
 
 5. Start frontend:

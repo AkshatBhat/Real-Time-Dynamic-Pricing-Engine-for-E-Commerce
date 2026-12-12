@@ -59,12 +59,32 @@ add_library(pricing_inference_proto STATIC ${GENERATED_SRCS} ${GENERATED_HDRS})
 target_link_libraries(pricing_inference_proto PUBLIC gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(pricing_inference_proto PUBLIC ${GENERATED_DIR})
 
-add_library(pricing_inference_core STATIC
-  src/scorer.cpp
-  src/pricing_service.cpp
-)
+# Optional ONNX Runtime (C++ API) for the trained pricing model. Without it the
+# service builds with the formula-parity mock scorer only.
+set(ONNXRUNTIME_ROOT "$ENV{ONNXRUNTIME_ROOT}" CACHE PATH "ONNX Runtime install prefix")
+find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+  HINTS ${ONNXRUNTIME_ROOT}/include ${ONNXRUNTIME_ROOT}/include/onnxruntime)
+find_library(ONNXRUNTIME_LIBRARY onnxruntime HINTS ${ONNXRUNTIME_ROOT}/lib)
+if(ONNXRUNTIME_INCLUDE_DIR AND ONNXRUNTIME_LIBRARY)
+  set(PRICING_HAVE_ONNXRUNTIME ON)
+  message(STATUS "ONNX Runtime found: ${ONNXRUNTIME_LIBRARY}")
+else()
+  set(PRICING_HAVE_ONNXRUNTIME OFF)
+  message(STATUS "ONNX Runtime not found; building mock scorer only")
+endif()
+
+set(CORE_SOURCES src/scorer.cpp src/pricing_service.cpp)
+if(PRICING_HAVE_ONNXRUNTIME)
+  list(APPEND CORE_SOURCES src/model.cpp)
+endif()
+add_library(pricing_inference_core STATIC ${CORE_SOURCES})
 target_include_directories(pricing_inference_core PUBLIC src ${GENERATED_DIR})
 target_link_libraries(pricing_inference_core PUBLIC pricing_inference_proto)
+if(PRICING_HAVE_ONNXRUNTIME)
+  target_compile_definitions(pricing_inference_core PUBLIC PRICING_HAVE_ONNXRUNTIME=1)
+  target_include_directories(pricing_inference_core PUBLIC ${ONNXRUNTIME_INCLUDE_DIR})
+  target_link_libraries(pricing_inference_core PUBLIC ${ONNXRUNTIME_LIBRARY})
+endif()
 
 add_executable(cpp-inference src/main.cpp)
 target_link_libraries(cpp-inference PRIVATE pricing_inference_core)
@@ -79,3 +99,12 @@ add_executable(cpp-inference-service-test tests/service_test.cpp src/scorer.cpp 
 target_include_directories(cpp-inference-service-test PRIVATE src ${GENERATED_DIR})
 target_link_libraries(cpp-inference-service-test PRIVATE pricing_inference_proto)
 add_test(NAME cpp_inference_service_test COMMAND cpp-inference-service-test)
+
+if(PRICING_HAVE_ONNXRUNTIME)
+  add_executable(cpp-inference-model-test tests/model_test.cpp)
+  target_link_libraries(cpp-inference-model-test PRIVATE pricing_inference_core)
+  add_test(NAME cpp_inference_model_test COMMAND cpp-inference-model-test ${CMAKE_CURRENT_SOURCE_DIR}/model)
+
+  add_executable(cpp-inference-model-bench tests/model_bench.cpp)
+  target_link_libraries(cpp-inference-model-bench PRIVATE pricing_inference_core)
+endif()

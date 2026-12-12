@@ -757,6 +757,12 @@ INFERENCE_MODE=disabled
 
 Two small Go tools measure throughput and latency. Start the full stack first (Docker services, topics, `pricing-engine`, `api-server`). Run the pricing engine in `INFERENCE_MODE=active` to include the C++ sidecar in the measurement.
 
+**C++ model latency only** (inside the image):
+
+```bash
+docker run --rm dynamic-pricing-engine-cpp-inference sh -c 'cmake --build cpp-inference/build >/dev/null && cpp-inference/build/cpp-inference-model-bench cpp-inference/model 20000'
+```
+
 **Pricing-engine throughput.** Send a burst of events to Kafka, then count how fast the engine works through them:
 
 ```bash
@@ -783,7 +789,8 @@ go run ./backend/cmd/api-loadtest -c 1000 -d 20s             # 1,000 users, nons
 
 | Test | Result |
 |---|---|
-| 20,000-event burst | Drained in ~26 s ≈ 770 events/s (≈66M events/day capacity); 0 fallbacks; 20,156 C++ predictions; Oracle `price_history` rows matched |
+| 20,000-event burst (formula-parity C++ scorer) | Drained in ~26 s ≈ 770 events/s (≈66M events/day capacity); 0 fallbacks; 20,156 C++ predictions; Oracle `price_history` rows matched |
+| 20,000-event burst (trained ONNX model in C++) | ~690 events/s; 0 fallbacks; 20,029 model decisions; C++ decision latency p50 57 µs, p99 75 µs |
 | 1,000 users, 1 req/s each, 30 s | 30,000 requests, 0 errors, p50 2.9 ms, p95 49 ms, p99 203 ms |
 | 1,000 users, nonstop, 20 s | ~4,400 req/s, 0 errors, p50 158 ms, p95 675 ms |
 

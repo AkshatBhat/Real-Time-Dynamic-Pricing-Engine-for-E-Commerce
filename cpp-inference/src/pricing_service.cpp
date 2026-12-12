@@ -8,6 +8,9 @@
 #include <string>
 
 #include "scorer.h"
+#ifdef PRICING_HAVE_ONNXRUNTIME
+#include "model.h"
+#endif
 
 namespace pricing_inference {
 
@@ -27,15 +30,21 @@ std::string NextRequestID() {
 
 void LogStructured(const std::string &request_id,
                    const std::string &product_id,
-                   long long latency_ms,
-                   const std::string &status) {
+                   long long latency_us,
+                   const PredictOutput &output) {
   std::cout << "{\"request_id\":\"" << request_id << "\","
             << "\"product_id\":\"" << product_id << "\","
-            << "\"latency_ms\":" << latency_ms << ","
-            << "\"status\":\"" << status << "\"}" << std::endl;
+            << "\"latency_us\":" << latency_us << ","
+            << "\"price\":" << output.predicted_price << ","
+            << "\"p_buy\":" << output.purchase_probability << ","
+            << "\"status\":\"" << output.status << "\"}" << std::endl;
 }
 
 }  // namespace
+
+PricingInferenceServiceImpl::PricingInferenceServiceImpl(std::shared_ptr<const PricingModel> model,
+                                                         std::string model_version)
+    : model_(std::move(model)), model_version_(std::move(model_version)) {}
 
 grpc::Status PricingInferenceServiceImpl::PredictPrice(
     grpc::ServerContext * /*context*/,
@@ -49,20 +58,30 @@ grpc::Status PricingInferenceServiceImpl::PredictPrice(
   input.event_type = request->event_type();
   input.event_price = request->event_price();
   input.demand_after_event = request->demand_after_event();
+  input.event_timestamp_ms = request->event_timestamp();
 
-  const PredictOutput output = ScoreMock(input);
+  PredictOutput output;
+#ifdef PRICING_HAVE_ONNXRUNTIME
+  if (model_) {
+    output = ScoreWithModel(input, *model_);
+  } else {
+    output = ScoreMock(input);
+  }
+#else
+  output = ScoreMock(input);
+#endif
 
   response->set_predicted_price(output.predicted_price);
-  response->set_model_version("mock-parity-v1");
+  response->set_model_version(model_version_);
   response->set_status(output.status);
   response->set_error_message(output.error_message);
 
   const auto end = std::chrono::steady_clock::now();
-  const auto latency_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-  response->set_inference_ms(latency_ms);
+  const auto latency_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
+  response->set_inference_ms(latency_us / 1000);
 
-  LogStructured(request_id, request->product_id(), latency_ms, output.status);
+  LogStructured(request_id, request->product_id(), latency_us, output);
 
   return grpc::Status::OK;
 }
