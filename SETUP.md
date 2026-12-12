@@ -714,14 +714,9 @@ If you set `ORACLE_LIB_DIR`, make sure Oracle Instant Client is downloaded and t
 
 ### Go service crashes on startup with `SIGSEGV ... dpiContext_createWithParams` (macOS)
 
-Seen on macOS 26 (Apple Silicon) with Oracle Instant Client 23: `pricing-engine` (and sometimes `api-server`) segfaults inside the Oracle client while creating its first connection. It happens when the `GODEBUG` environment variable is **unset**. Setting it, even to an empty value, makes startup reliable:
+**Fixed.** On macOS 26 (Apple Silicon) with Oracle Instant Client 23, `pricing-engine` and `api-server` used to segfault inside the Oracle client while creating their first connection. The trigger was the `.env` loader calling `os.Setenv` before the Oracle client initialized. The crash also depended on how the environment was laid out in memory: setting any extra variable, such as `GODEBUG=`, hid it.
 
-```bash
-GODEBUG= go run ./backend/cmd/pricing-engine
-GODEBUG= go run ./backend/cmd/api-server
-```
-
-Root cause is still under investigation; this is a workaround.
+The config package now keeps `.env` values in memory and never writes them into the process environment (`backend/internal/config/config.go`, covered by `dotenv_test.go`). If you still see this crash, check that nothing else in the process calls `os.Setenv` before `db.InitOracle`.
 
 ### API returns wrong price
 

@@ -57,6 +57,20 @@ const (
 var dotenvLoadOnce sync.Once
 var dotenvLoadErr error
 
+// dotenvValues holds values parsed from .env. They are kept in memory rather
+// than written into the process environment: calling os.Setenv before the
+// Oracle client (godror/ODPI-C, via cgo) initializes made it segfault in
+// dpiContext_createWithParams on macOS 26 + Instant Client 23.
+var dotenvValues = map[string]string{}
+
+// getenv returns the real environment value if set, otherwise the .env value.
+func getenv(key string) string {
+	if value, ok := os.LookupEnv(key); ok {
+		return value
+	}
+	return dotenvValues[key]
+}
+
 type EventProducerConfig struct {
 	KafkaBrokers       []string
 	ProductEventsTopic string
@@ -180,7 +194,7 @@ func LoadPricingEngineConfig() (PricingEngineConfig, error) {
 		ProductEventsTopic: productEventsTopic,
 		PriceUpdatesTopic:  priceUpdatesTopic,
 		OracleDSN:          oracleDSN,
-		OracleLibDir:       strings.TrimSpace(os.Getenv(envOracleLibDir)),
+		OracleLibDir:       strings.TrimSpace(getenv(envOracleLibDir)),
 		OracleTimezone:     envOrDefault(envOracleTimezone, defaultOracleTimezone),
 		InferenceMode:      inferenceMode,
 		InferenceGRPCAddr:  inferenceAddr,
@@ -220,7 +234,7 @@ func LoadAPIConfig() (APIConfig, error) {
 		return APIConfig{}, fmt.Errorf("%s cannot be empty", envOracleDSN)
 	}
 
-	adminAPIKey := strings.TrimSpace(os.Getenv(envAdminAPIKey))
+	adminAPIKey := strings.TrimSpace(getenv(envAdminAPIKey))
 	if adminAPIKey == "" {
 		return APIConfig{}, fmt.Errorf("%s cannot be empty", envAdminAPIKey)
 	}
@@ -238,7 +252,7 @@ func LoadAPIConfig() (APIConfig, error) {
 		AdminAPIKey:       adminAPIKey,
 		APIKeyHeader:      apiKeyHeader,
 		OracleDSN:         oracleDSN,
-		OracleLibDir:      strings.TrimSpace(os.Getenv(envOracleLibDir)),
+		OracleLibDir:      strings.TrimSpace(getenv(envOracleLibDir)),
 		OracleTimezone:    envOrDefault(envOracleTimezone, defaultOracleTimezone),
 	}, nil
 }
@@ -255,13 +269,13 @@ func LoadOracleConfig() (OracleConfig, error) {
 
 	return OracleConfig{
 		OracleDSN:      oracleDSN,
-		OracleLibDir:   strings.TrimSpace(os.Getenv(envOracleLibDir)),
+		OracleLibDir:   strings.TrimSpace(getenv(envOracleLibDir)),
 		OracleTimezone: envOrDefault(envOracleTimezone, defaultOracleTimezone),
 	}, nil
 }
 
 func envOrDefault(key, fallback string) string {
-	value := strings.TrimSpace(os.Getenv(key))
+	value := strings.TrimSpace(getenv(key))
 	if value == "" {
 		return fallback
 	}
@@ -408,13 +422,10 @@ func loadDotEnvIfPresent() error {
 			value := strings.TrimSpace(parts[1])
 			value = strings.Trim(value, `"'`)
 
-			if _, exists := os.LookupEnv(key); exists {
-				continue
+			if _, exists := dotenvValues[key]; exists {
+				continue // first definition wins
 			}
-			if err := os.Setenv(key, value); err != nil {
-				dotenvLoadErr = fmt.Errorf("failed setting %s from .env: %w", key, err)
-				return
-			}
+			dotenvValues[key] = value
 		}
 
 		if err := scanner.Err(); err != nil {
